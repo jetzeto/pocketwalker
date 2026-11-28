@@ -38,6 +38,8 @@ public:
 
     void Start();
     void Stop();
+    // Optional frontend work, executed on the emulation thread.
+    void SetHostPoll(std::function<void()> poll) { host_poll = std::move(poll); }
 
     void UseSyntheticSteps(bool value);
     void UseExternalAccelerometer(bool value);
@@ -86,6 +88,7 @@ public:
     void SaveEmulatorState(std::ostream& stream) const;
 
 private:
+    std::function<void()> host_poll;
     void CyclePeripherals(uint8_t cycles) const;
     void CycleEnhancements(uint8_t cycles) const;
     uint64_t RtcCatchUpStateHash() const;

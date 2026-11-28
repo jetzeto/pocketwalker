@@ -201,6 +201,10 @@ void PocketWalker::Start()
     this->is_running = true;
     while (this->is_running)
     {
+        // Android already executes 512 instructions per outer iteration. Poll
+        // each batch so serial/network replies are not delayed by 256 batches.
+        if (host_poll) host_poll();
+        if (!this->is_running) break;
         if (this->is_paused)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -250,6 +254,12 @@ void PocketWalker::Start()
             elapsed_cycles += cycles;
             CyclePeripherals(cycles);
             CycleEnhancements(cycles);
+            // Android batches instructions. These host-time housekeeping checks
+            // and debug snapshots need only run once per batch, not millions
+            // of times per second while the emulated CPU sleeps.
+#ifdef __ANDROID__
+            if (i == 0) {
+#endif
             UpdateRtcCatchUpFirmwareSettle();
             UpdateDailyPeerCooldownNormalization();
 
@@ -283,6 +293,9 @@ void PocketWalker::Start()
                                        " bma_control1=" + std::to_string(*bma150->control1));
             }
             last_logged_synthetic_sleep_probe = synthetic_sleep_probe;
+#ifdef __ANDROID__
+            }
+#endif
 
             if (catch_up_turbo && !soc->rtc->IsCatchUpActive())
                 break;
