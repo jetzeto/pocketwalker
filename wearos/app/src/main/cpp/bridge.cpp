@@ -32,7 +32,7 @@ struct Runtime {
     std::vector<std::pair<int,bool>> buttons;
     std::string pendingHost;
     int pendingPort=8081;
-    bool connectionChanged=false;
+    bool connectionChanged=false,pendingServer=false;
     bool motionDirty=false,motionEnabled=false;
     float accelerationX=0,accelerationY=0,accelerationZ=9.80665f;
     unsigned motionPulses=0;
@@ -56,7 +56,7 @@ struct Runtime {
             std::vector<std::pair<int,bool>> commands;
             {
                 std::lock_guard lock(queueMutex); commands.swap(buttons);
-                if(connectionChanged) { tcp.Configure(pendingHost,pendingPort); connectionChanged=false; }
+                if(connectionChanged) { if(pendingServer)tcp.Host(pendingPort);else tcp.Configure(pendingHost,pendingPort); connectionChanged=false; }
                 if(motionDirty) {
                     emu->UseExternalAccelerometer(motionEnabled);
                     if(motionEnabled) {
@@ -142,7 +142,7 @@ extern "C" JNIEXPORT void JNICALL Java_org_jetzeto_pocketwalkerwear_Native_conne
         if(!address.empty() && (inet_pton(AF_INET,address.c_str(),&parsed)!=1 || port<1 || port>65535))
             throw std::runtime_error("Enter a numeric IPv4 address and port 1–65535");
         std::lock_guard lock(runtime->queueMutex);
-        runtime->pendingHost=address; runtime->pendingPort=port; runtime->connectionChanged=true;
+        runtime->pendingHost=address; runtime->pendingPort=port; runtime->pendingServer=false; runtime->connectionChanged=true;
     } catch(const std::exception& error){Error(env,error);}
 }
 extern "C" JNIEXPORT jintArray JNICALL Java_org_jetzeto_pocketwalkerwear_Native_frame(JNIEnv* env,jclass) {
@@ -156,4 +156,13 @@ extern "C" JNIEXPORT jintArray JNICALL Java_org_jetzeto_pocketwalkerwear_Native_
         frame[y*96+x]=palette[shade];
     }
     auto result=env->NewIntArray(frame.size()); if(result) env->SetIntArrayRegion(result,0,frame.size(),frame.data()); return result;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_jetzeto_pocketwalkerwear_Native_host(JNIEnv* env,jclass,jint port) {
+    try {
+        if(!runtime)throw std::runtime_error("Start the walker first");
+        if(port<1 || port>65535)throw std::runtime_error("Enter a port from 1 to 65535");
+        std::lock_guard lock(runtime->queueMutex);
+        runtime->pendingPort=port;runtime->pendingServer=true;runtime->connectionChanged=true;
+    }catch(const std::exception& error){Error(env,error);}
 }

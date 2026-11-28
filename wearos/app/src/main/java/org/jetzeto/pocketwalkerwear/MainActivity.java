@@ -37,6 +37,7 @@ public class MainActivity extends Activity {
     private android.net.ConnectivityManager.NetworkCallback wifiRequest;
     private android.net.ConnectivityManager.NetworkCallback discoveryWifi;
     private LanDiscovery discovery;
+    private android.net.ConnectivityManager.NetworkCallback peerWifi;
     private AlertDialog discoveryDialog;
     private String message="Tap Menu to set up";
     private File firmware() { return new File(getFilesDir(),"firmware.bin"); }
@@ -81,6 +82,8 @@ public class MainActivity extends Activity {
         } catch(Exception error) { prefs.edit().putBoolean("resume",false).apply(); fail(error); }
     }
     private void stopWalker() {
+        closePeerWifi();
+        if(prefs!=null)prefs.edit().putBoolean("peerHost",false).apply();
         walkingRequested=false;stopService(new Intent(this,WalkingService.class));
         if(!running) return;
         walker.release();
@@ -91,15 +94,15 @@ public class MainActivity extends Activity {
     }
     private void connectSavedHost() {
         String host=prefs.getString("host","");
-        if(running) Native.connect(host,prefs.getInt("port",8081));
+        if(running) {if(prefs.getBoolean("peerHost",false))Native.host(8081);else Native.connect(host,prefs.getInt("port",8081));}
     }
     private void menu() {
-        String[] items={running?"Pause and save":"Start walker","Connect to melonDS","Disconnect IR","Import firmware","Import save","Export save","About prototype","Import from phone","Find melonDS",WalkingService.active?"Stop walking and save":"Start walking","Walking status","Audio status"};
+        String[] items={running?"Pause and save":"Start walker","Connect to melonDS","Disconnect IR","Import firmware","Import save","Export save","About prototype","Import from phone","Find melonDS",WalkingService.active?"Stop walking and save":"Start walking","Walking status","Audio status","Peer play"};
         new AlertDialog.Builder(this).setTitle("PocketWalker Wear").setItems(items,(d,which)->{
             switch(which) {
                 case 0: if(running) { prefs.edit().putBoolean("resume",false).apply(); stopWalker(); } else startWalker(); break;
-                case 1: settings(); break;
-                case 2: prefs.edit().putString("host","").apply(); if(running) Native.connect("",8081); break;
+                case 1: closePeerWifi();settings(); break;
+                case 2: closePeerWifi();prefs.edit().putString("host","").putBoolean("peerHost",false).apply(); if(running) Native.connect("",8081); break;
                 case 3: pick(1); break;
                 case 4: pick(2); break;
                 case 5:
@@ -113,6 +116,7 @@ public class MainActivity extends Activity {
                 case 8: findMelonDS(8081); break;
                 case 9: if(WalkingService.active){prefs.edit().putBoolean("resume",false).apply();stopWalker();}else startWalking();break;
                 case 10: new AlertDialog.Builder(this).setTitle("Walking status").setMessage(WalkingService.sensorStatus+"\nSensor samples: "+WalkingService.samples+"\nWatch step detections: "+WalkingService.pulses+"\nCore accelerometer reads: "+Native.accelerometerReads()+"\n\nWatch detections are motion input; the Pokéwalker firmware awards the actual steps.").setPositiveButton("OK",null).show();break;
+                case 12: new AlertDialog.Builder(this).setTitle("Peer play").setItems(new String[]{"Host peer play","Join peer play"},(peerDialog,choice)->peerNetwork(choice==0)).setNegativeButton("Cancel",null).show();break;
                 case 11:
                     long[] stats=Native.audioStats();
                     String playback=audioOutput==null?"Playback inactive":audioOutput.diagnostics();
@@ -120,18 +124,49 @@ public class MainActivity extends Activity {
             }
         }).show();
     }
-    private void settings() {
+    private void closePeerWifi() {
+        if(peerWifi!=null){android.net.ConnectivityManager.NetworkCallback old=peerWifi;peerWifi=null;
+            try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(old);}catch(IllegalArgumentException ignored){}
+        }
+    }
+    private void peerNetwork(boolean hostPeer) {
+        closePeerWifi();
+        android.net.ConnectivityManager manager=getSystemService(android.net.ConnectivityManager.class);
+        android.net.ConnectivityManager.NetworkCallback callback=new android.net.ConnectivityManager.NetworkCallback(){
+            @Override public void onAvailable(android.net.Network network){
+                android.net.LinkProperties properties=manager.getLinkProperties(network);String found=null;
+                if(properties!=null)for(android.net.LinkAddress link:properties.getLinkAddresses())
+                    if(link.getAddress() instanceof java.net.Inet4Address && !link.getAddress().isLoopbackAddress())found=link.getAddress().getHostAddress();
+                final String address=found;
+                runOnUiThread(()->{
+                    if(peerWifi!=this)return;
+                    if(address==null){closePeerWifi();fail(new IllegalStateException("Watch Wi-Fi has no IPv4 address. Reopen Peer play after connecting to Wi-Fi."));return;}
+                    if(hostPeer){
+                        prefs.edit().putBoolean("peerHost",true).apply();
+                        if(!running)startWalker();else connectSavedHost();
+                        new AlertDialog.Builder(MainActivity.this).setTitle("Host peer play").setMessage("Host address: "+address+":8081\n\nOn the other walker choose Join peer play and enter this address. For desktop/phone use manual TCP client mode, port 8081. Open Connect on both walkers and start their connection. Keep both apps open on the same Wi-Fi.\n\nDisconnect IR stops hosting. If the status says Cannot host, the port is unavailable.").setPositiveButton("OK",null).show();
+                    }else settings(true);
+                });
+            }
+            @Override public void onUnavailable(){runOnUiThread(()->{if(peerWifi==this){closePeerWifi();fail(new IllegalStateException("Wi-Fi unavailable. Connect watch Wi-Fi and try Peer play again."));}});}
+            @Override public void onLost(android.net.Network network){runOnUiThread(()->{if(peerWifi==this){closePeerWifi();if(running)Native.connect("",8081);message="Peer Wi-Fi disconnected";}});}
+        };
+        peerWifi=callback;
+        try{manager.requestNetwork(new android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build(),callback,30000);}catch(Exception error){closePeerWifi();fail(error);}
+    }
+    private void settings() {settings(false);}
+    private void settings(boolean peer) {
         LinearLayout fields=new LinearLayout(this); fields.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(12*getResources().getDisplayMetrics().density); fields.setPadding(pad,0,pad,0);
-        EditText host=new EditText(this); host.setSingleLine(); host.setHint("melonDS device IPv4");
+        EditText host=new EditText(this); host.setSingleLine(); host.setHint(peer?"Other walker IPv4":"melonDS device IPv4");
         host.setInputType(InputType.TYPE_CLASS_PHONE); host.setText(prefs.getString("host","")); fields.addView(host);
         EditText port=new EditText(this); port.setSingleLine(); port.setHint("TCP port"); port.setInputType(InputType.TYPE_CLASS_NUMBER); port.setText(Integer.toString(prefs.getInt("port",8081))); fields.addView(port);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Connect to melonDS").setView(fields).setPositiveButton("Connect",null).setNegativeButton("Cancel",null).setNeutralButton("Find melonDS",null).create();
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(peer?"Join peer play":"Connect to melonDS").setView(fields).setPositiveButton("Connect",null).setNegativeButton("Cancel",null).setNeutralButton(peer?"Find host":"Find melonDS",null).create();
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             try {
                 String address=host.getText().toString().trim(); int number=Integer.parseInt(port.getText().toString());
                 if(!validAddress(address) || number<1 || number>65535) throw new IllegalArgumentException("Enter an IPv4 address and port 1–65535");
-                prefs.edit().putString("host",address).putInt("port",number).apply();
+                prefs.edit().putString("host",address).putInt("port",number).putBoolean("peerHost",false).apply();
                 if(!running) startWalker(); else connectSavedHost();
                 dialog.dismiss();
             } catch(Exception error) { port.setError("Check IPv4 address and port"); }
@@ -191,11 +226,11 @@ public class MainActivity extends Activity {
                         if(discoveryDialog!=null){discoveryDialog.setOnDismissListener(null);discoveryDialog.dismiss();discoveryDialog=null;}
                         if(failure!=null){closeDiscovery();fail(failure);return;}
                         if(results.isEmpty()){
-                            closeDiscovery();new AlertDialog.Builder(MainActivity.this).setTitle("No connection found").setMessage("Enable Connect to PocketWalker in Watermelon DS Connect, restart HG/SS, and keep the game open. Both devices must use the same Wi-Fi. You can also enter the phone IP manually.").setPositiveButton("OK",null).show();return;
+                            closeDiscovery();new AlertDialog.Builder(MainActivity.this).setTitle("No connection found").setMessage("Enable Host peer play on the other walker, or Connect to PocketWalker in Watermelon DS Connect. Keep both apps open on the same Wi-Fi. You can also enter the host IP manually.").setPositiveButton("OK",null).show();return;
                         }
                         String[] choices=new String[results.size()];for(int i=0;i<choices.length;i++)choices[i]=results.get(i)+":"+port;
                         new AlertDialog.Builder(MainActivity.this).setTitle("Choose connection").setItems(choices,(d,which)->{
-                            prefs.edit().putString("host",results.get(which)).putInt("port",port).apply();
+                            prefs.edit().putString("host",results.get(which)).putInt("port",port).putBoolean("peerHost",false).apply();
                             try{if(!running)startWalker();else connectSavedHost();}catch(Exception error){fail(error);}
                         }).setNegativeButton("Cancel",(d,w)->closeDiscovery()).setOnCancelListener(d->closeDiscovery()).show();
                     });

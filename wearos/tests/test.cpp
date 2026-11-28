@@ -107,6 +107,37 @@ int main(int argc,char** argv) {
 #else
         close(peer);close(listener);
 #endif
+        TcpClient host,joiner;
+        host.Host(0);const int peerPort=host.ListeningPort();
+        require(host.status==4 && peerPort>0,"Peer host listens on an assigned port");
+        TcpClient occupied;occupied.Host(peerPort);
+        require(occupied.status==5,"Conflicting peer port reports listen failure");
+        std::vector<uint8_t> hostBytes,joinBytes;
+        auto atHost=[&](uint8_t value){hostBytes.push_back(value);};
+        auto atJoin=[&](uint8_t value){joinBytes.push_back(value);};
+        auto pump=[&](auto done){
+            const auto end=std::chrono::steady_clock::now()+std::chrono::seconds(2);
+            while(!done() && std::chrono::steady_clock::now()<end){host.Poll(atHost);joiner.Poll(atJoin);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+            require(done(),"Peer exchange completed before timeout");
+        };
+        joiner.Configure("127.0.0.1",peerPort);
+        pump([&]{return host.status==2 && joiner.status==2;});
+        // Raw byte stream matches upstream QtNetworkSystem, including binary
+        // zero and 0xff; no handshake or text framing enters emulated IR.
+        joiner.SendByte(0);joiner.SendByte(255);host.SendByte(0x42);
+        pump([&]{return hostBytes.size()==2 && joinBytes.size()==1;});
+        require(hostBytes==std::vector<uint8_t>{0,255} && joinBytes==std::vector<uint8_t>{0x42},"Bidirectional peer IR bytes");
+        TcpClient extra;extra.Configure("127.0.0.1",peerPort);
+        for(int i=0;i<30;++i){extra.Poll([](uint8_t){});host.Poll(atHost);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        joiner.SendByte(0x31);pump([&]{return hostBytes.size()==3;});
+        require(hostBytes.back()==0x31 && host.status==2,"Extra peer cannot replace active walker");
+        extra.Configure("",8081);joiner.Configure("",8081);
+        pump([&]{return host.status==4;});
+        joiner.Configure("127.0.0.1",peerPort);pump([&]{return host.status==2 && joiner.status==2;});
+        joiner.Configure("",8081);pump([&]{return host.status==4;});
+        host.Configure("",8081);
+        require(host.status==0 && host.ListeningPort()==0,"Disconnect closes peer listener");
+        host.Host(peerPort);require(host.status==4,"Peer listener can restart after disconnect");
         std::cout<<"PASS buzzer PCM/silence/volume/fade/buffer bounds, core save/state/RTC, malformed saves, raw EEPROM, per-batch polling and TCP bytes\n";
     } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

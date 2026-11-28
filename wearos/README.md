@@ -30,6 +30,29 @@ This visual-only change retains the audio, discovery and IR timing fixes.
   outgoing-byte accumulation interval. Connect to a compatible melonDS server.
 - Both ARM64 and ARMv7 native code, for Watch7/other Wear OS ABI configurations.
 
+## Peer play (experimental, version 0.13)
+
+1. Put both walkers on the same Wi-Fi and keep both apps open.
+2. On the host watch choose **Menu > Peer play > Host peer play**. The dialog
+   shows the watch IPv4 address and port 8081. Status becomes Waiting for peer.
+3. On the other watch choose **Menu > Peer play > Join peer play** and enter
+   the host address, port 8081. A desktop/phone PocketWalker using the upstream
+   manual TCP client mode can also join; alternatively the watch can join its
+   manual TCP server using that device's address and port.
+4. Once both show IR connected, open the firmware's Connect function on both
+   walkers and initiate the walker-to-walker connection.
+5. **Disconnect IR** closes the host listener and releases the peer Wi-Fi request.
+   Host mode ends when emulation stops; reopening peer play starts a new session.
+
+This transports the same unframed binary IR stream as upstream QtNetworkSystem,
+with its 5 ms transmit accumulation. One peer is accepted; extra connections
+are rejected. A disconnected host returns to waiting. An unavailable port shows
+Cannot host. This is manual host/join, without upstream UDP automatic pairing.
+It uses Wi-Fi TCP, not the watch's physical IR hardware. Native loopback tests
+cover both directions, binary bytes, reconnects, extra-peer rejection, port
+conflicts, and listener shutdown/restart. Actual firmware exchanges between
+physical devices have not been verified; use backup saves during testing.
+
 ## Walking mode (experimental, version 0.10)
 
 Choose **Menu > Start walking** and allow Physical activity and Notifications.

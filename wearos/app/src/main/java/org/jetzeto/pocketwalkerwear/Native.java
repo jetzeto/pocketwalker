@@ -12,6 +12,7 @@ final class Native {
     static synchronized native long[] audioStats();
     static native void validateSave(String path);
     static native void button(int button, boolean down);
+    static synchronized native void host(int port);
     static native void connect(String address, int port);
     static native int status();
     static native int[] frame();
