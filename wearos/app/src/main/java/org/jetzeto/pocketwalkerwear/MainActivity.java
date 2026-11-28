@@ -36,6 +36,7 @@ public class MainActivity extends Activity {
     private AlertDialog importDialog;
     private android.net.ConnectivityManager.NetworkCallback wifiRequest;
     private android.net.ConnectivityManager.NetworkCallback discoveryWifi;
+    private AutoPeer autoPeer;
     private LanDiscovery discovery;
     private android.net.ConnectivityManager.NetworkCallback peerWifi;
     private AlertDialog discoveryDialog;
@@ -116,7 +117,7 @@ public class MainActivity extends Activity {
                 case 8: findMelonDS(8081); break;
                 case 9: if(WalkingService.active){prefs.edit().putBoolean("resume",false).apply();stopWalker();}else startWalking();break;
                 case 10: new AlertDialog.Builder(this).setTitle("Walking status").setMessage(WalkingService.sensorStatus+"\nSensor samples: "+WalkingService.samples+"\nWatch step detections: "+WalkingService.pulses+"\nCore accelerometer reads: "+Native.accelerometerReads()+"\n\nWatch detections are motion input; the Pokéwalker firmware awards the actual steps.").setPositiveButton("OK",null).show();break;
-                case 12: new AlertDialog.Builder(this).setTitle("Peer play").setItems(new String[]{"Host peer play","Join peer play"},(peerDialog,choice)->peerNetwork(choice==0)).setNegativeButton("Cancel",null).show();break;
+                case 12: new AlertDialog.Builder(this).setTitle("Peer play").setItems(new String[]{"Automatic peer play","Host peer play","Join peer play"},(peerDialog,choice)->peerNetwork(choice==1,choice==0)).setNegativeButton("Cancel",null).show();break;
                 case 11:
                     long[] stats=Native.audioStats();
                     String playback=audioOutput==null?"Playback inactive":audioOutput.diagnostics();
@@ -125,11 +126,12 @@ public class MainActivity extends Activity {
         }).show();
     }
     private void closePeerWifi() {
+        if(autoPeer!=null){autoPeer.close();autoPeer=null;if(Native.isRunning())Native.connect("",8081);}
         if(peerWifi!=null){android.net.ConnectivityManager.NetworkCallback old=peerWifi;peerWifi=null;
             try{getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(old);}catch(IllegalArgumentException ignored){}
         }
     }
-    private void peerNetwork(boolean hostPeer) {
+    private void peerNetwork(boolean hostPeer,boolean automatic) {
         closePeerWifi();
         android.net.ConnectivityManager manager=getSystemService(android.net.ConnectivityManager.class);
         android.net.ConnectivityManager.NetworkCallback callback=new android.net.ConnectivityManager.NetworkCallback(){
@@ -141,7 +143,24 @@ public class MainActivity extends Activity {
                 runOnUiThread(()->{
                     if(peerWifi!=this)return;
                     if(address==null){closePeerWifi();fail(new IllegalStateException("Watch Wi-Fi has no IPv4 address. Reopen Peer play after connecting to Wi-Fi."));return;}
-                    if(hostPeer){
+                    if(automatic){
+                        try{
+                            prefs.edit().putBoolean("peerHost",false).apply();
+                            if(!running)startWalker();
+                            if(!running){closePeerWifi();return;}
+                            String id=prefs.getString("peerIdentity","");
+                            if(id.isEmpty()){id=java.util.UUID.randomUUID().toString();prefs.edit().putString("peerIdentity",id).apply();}
+                            java.util.List<java.net.InetAddress> broadcasts=new java.util.ArrayList<>();
+                            broadcasts.add(java.net.InetAddress.getByName("255.255.255.255"));
+                            if(properties!=null)for(android.net.LinkAddress link:properties.getLinkAddresses())if(link.getAddress() instanceof java.net.Inet4Address && link.getPrefixLength()<=30){
+                                byte[] ip=link.getAddress().getAddress();int prefix=link.getPrefixLength();
+                                for(int bit=prefix;bit<32;++bit)ip[bit/8]|=(byte)(1<<(7-bit%8));
+                                java.net.InetAddress broadcast=java.net.InetAddress.getByAddress(ip);if(!broadcasts.contains(broadcast))broadcasts.add(broadcast);
+                            }
+                            autoPeer=new AutoPeer(MainActivity.this,network,id,broadcasts);
+                            new AlertDialog.Builder(MainActivity.this).setTitle("Automatic peer play").setMessage("Searching for another walker. Enable Automatic peer play on the other watch or PocketWalker app. Once connected, open Connect on both walkers. Disconnect IR stops discovery.").setPositiveButton("OK",null).show();
+                        }catch(Exception error){closePeerWifi();fail(error);}
+                    }else if(hostPeer){
                         prefs.edit().putBoolean("peerHost",true).apply();
                         if(!running)startWalker();else connectSavedHost();
                         new AlertDialog.Builder(MainActivity.this).setTitle("Host peer play").setMessage("Host address: "+address+":8081\n\nOn the other walker choose Join peer play and enter this address. For desktop/phone use manual TCP client mode, port 8081. Open Connect on both walkers and start their connection. Keep both apps open on the same Wi-Fi.\n\nDisconnect IR stops hosting. If the status says Cannot host, the port is unavailable.").setPositiveButton("OK",null).show();
@@ -435,7 +454,8 @@ public class MainActivity extends Activity {
                 }
             }
             String status=message;
-            if(running) {int state=Native.status();status=new String[]{"IR disconnected","IR connecting…","IR connected","IR retrying…"}[Math.max(0,Math.min(3,state))];}
+            if(autoPeer!=null)status=autoPeer.status;
+            else if(running) {int state=Native.status();status=new String[]{"IR disconnected","IR connecting...","IR connected","IR retrying...","Waiting for peer...","Cannot host: port in use"}[Math.max(0,Math.min(5,state))];}
             if(status.length()>27) status=status.substring(0,26)+"…";
             text(canvas,status,500,910,32,0xff424b57);
             canvas.restore();

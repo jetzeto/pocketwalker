@@ -7,8 +7,8 @@ android {
         applicationId = "org.jetzeto.pocketwalkerwear"
         minSdk = 30
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.13-peer-play"
+        versionCode = 14
+        versionName = "0.14-auto-peer"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         externalNativeBuild { cmake { arguments += "-DCMAKE_BUILD_TYPE=Release" } }
     }

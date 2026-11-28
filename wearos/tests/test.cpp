@@ -138,6 +138,16 @@ int main(int argc,char** argv) {
         host.Configure("",8081);
         require(host.status==0 && host.ListeningPort()==0,"Disconnect closes peer listener");
         host.Host(peerPort);require(host.status==4,"Peer listener can restart after disconnect");
+        host.Host(0,"");const int guardedPort=host.ListeningPort();
+        joiner.Configure("127.0.0.1",guardedPort);
+        for(int i=0;i<30;++i){joiner.Poll(atJoin);host.Poll(atHost);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        require(host.status==4,"Unpaired automatic host rejects probes");
+        joiner.Configure("",8081);host.Host(0,"127.0.0.2");joiner.Configure("127.0.0.1",host.ListeningPort());
+        for(int i=0;i<30;++i){joiner.Poll(atJoin);host.Poll(atHost);std::this_thread::sleep_for(std::chrono::milliseconds(1));}
+        require(host.status==4,"Automatic host rejects unexpected address");
+        joiner.Configure("",8081);host.Host(0,"127.0.0.1");joiner.Configure("127.0.0.1",host.ListeningPort());
+        pump([&]{return host.status==2 && joiner.status==2;});
+
         std::cout<<"PASS buzzer PCM/silence/volume/fade/buffer bounds, core save/state/RTC, malformed saves, raw EEPROM, per-batch polling and TCP bytes\n";
     } catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

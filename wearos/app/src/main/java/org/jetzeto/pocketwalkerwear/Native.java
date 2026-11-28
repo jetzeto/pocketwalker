@@ -13,7 +13,8 @@ final class Native {
     static native void validateSave(String path);
     static native void button(int button, boolean down);
     static synchronized native void host(int port);
-    static native void connect(String address, int port);
-    static native int status();
+    static synchronized native void hostPeer(int port,String expectedAddress);
+    static synchronized native void connect(String address, int port);
+    static synchronized native int status();
     static native int[] frame();
 }

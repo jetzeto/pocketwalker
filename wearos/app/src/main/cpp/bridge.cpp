@@ -30,7 +30,7 @@ struct Runtime {
     std::thread worker;
     std::mutex queueMutex;
     std::vector<std::pair<int,bool>> buttons;
-    std::string pendingHost;
+    std::string pendingHost,pendingExpected="*";
     int pendingPort=8081;
     bool connectionChanged=false,pendingServer=false;
     bool motionDirty=false,motionEnabled=false;
@@ -56,7 +56,7 @@ struct Runtime {
             std::vector<std::pair<int,bool>> commands;
             {
                 std::lock_guard lock(queueMutex); commands.swap(buttons);
-                if(connectionChanged) { if(pendingServer)tcp.Host(pendingPort);else tcp.Configure(pendingHost,pendingPort); connectionChanged=false; }
+                if(connectionChanged) { if(pendingServer)tcp.Host(pendingPort,pendingExpected);else tcp.Configure(pendingHost,pendingPort); connectionChanged=false; }
                 if(motionDirty) {
                     emu->UseExternalAccelerometer(motionEnabled);
                     if(motionEnabled) {
@@ -163,6 +163,16 @@ extern "C" JNIEXPORT void JNICALL Java_org_jetzeto_pocketwalkerwear_Native_host(
         if(!runtime)throw std::runtime_error("Start the walker first");
         if(port<1 || port>65535)throw std::runtime_error("Enter a port from 1 to 65535");
         std::lock_guard lock(runtime->queueMutex);
-        runtime->pendingPort=port;runtime->pendingServer=true;runtime->connectionChanged=true;
+        runtime->pendingPort=port;runtime->pendingExpected="*";runtime->pendingServer=true;runtime->connectionChanged=true;
+    }catch(const std::exception& error){Error(env,error);}
+}
+
+extern "C" JNIEXPORT void JNICALL Java_org_jetzeto_pocketwalkerwear_Native_hostPeer(JNIEnv* env,jclass,jint port,jstring expected) {
+    try {
+        if(!runtime)throw std::runtime_error("Start the walker first");
+        auto address=String(env,expected);in_addr parsed{};
+        if(port<1 || port>65535 || (!address.empty() && inet_pton(AF_INET,address.c_str(),&parsed)!=1))throw std::runtime_error("Invalid peer endpoint");
+        std::lock_guard lock(runtime->queueMutex);
+        runtime->pendingPort=port;runtime->pendingExpected=address;runtime->pendingServer=true;runtime->connectionChanged=true;
     }catch(const std::exception& error){Error(env,error);}
 }

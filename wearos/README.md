@@ -30,6 +30,32 @@ This visual-only change retains the audio, discovery and IR timing fixes.
   outgoing-byte accumulation interval. Connect to a compatible melonDS server.
 - Both ARM64 and ARMv7 native code, for Watch7/other Wear OS ABI configurations.
 
+## Automatic peer play (experimental, version 0.14)
+
+Choose **Menu > Peer play > Automatic peer play** on both watches, or enable
+Automatic Peer Play on the other PocketWalker implementation. Keep both apps
+open on the same Wi-Fi. They announce themselves and choose TCP roles without
+entering an IP address. Once the watch says Peer play connected, open Connect
+inside both walkers to initiate the firmware exchange. Disconnect IR stops
+discovery and releases its Wi-Fi request and receive lock. Manual Host/Join
+remains available when a network blocks UDP broadcasts.
+
+The discovery protocol matches ATEMVEGETA's QtNetworkSystem: UDP 18082,
+`PocketWalkerPeer/1` JSON presence every 500 ms, a persistent random device ID,
+available/pairing/busy states, 2.5-second peer expiry, 1.2-second stable-set wait,
+and an 8-second pairing timeout. The first two sorted available IDs pair; the
+lower ID listens and the higher connects. Directed invitations are accepted.
+TCP listening is restricted to the selected peer address; unpaired hosts reject
+connections. Discovery uses the requested watch Wi-Fi network and holds a
+receive lock while active. No external service is involved.
+
+Unit tests cover deterministic roles, directed invitations, settle/expiry/timeout
+handling, busy and third-peer exclusion, and reconnect state. Real TCP tests cover
+unpaired probe rejection and expected-address filtering. The APK builds for both
+ARM ABIs. Watch-to-watch and watch-to-upstream UDP discovery and firmware gameplay
+still require device testing; protocol compatibility follows source comparison,
+not a verified physical-device exchange.
+
 ## Peer play (experimental, version 0.13)
 
 1. Put both walkers on the same Wi-Fi and keep both apps open.
@@ -47,7 +73,7 @@ This visual-only change retains the audio, discovery and IR timing fixes.
 This transports the same unframed binary IR stream as upstream QtNetworkSystem,
 with its 5 ms transmit accumulation. One peer is accepted; extra connections
 are rejected. A disconnected host returns to waiting. An unavailable port shows
-Cannot host. This is manual host/join, without upstream UDP automatic pairing.
+Cannot host. This section describes manual host/join; version 0.14 adds automatic pairing above.
 It uses Wi-Fi TCP, not the watch's physical IR hardware. Native loopback tests
 cover both directions, binary bytes, reconnects, extra-peer rejection, port
 conflicts, and listener shutdown/restart. Actual firmware exchanges between

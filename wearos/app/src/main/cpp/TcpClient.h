@@ -32,7 +32,7 @@ class TcpClient {
 #endif
     Socket socket_=Invalid,listener_=Invalid;
     bool hosting_=false;
-    std::string host_;
+    std::string host_,expectedPeer_="*";
     int port_=8081;
     Clock::time_point retry_{},deadline_{},lastTx_{};
     Clock::time_point lastTraffic_{};
@@ -61,8 +61,8 @@ public:
         if(listener_!=Invalid){Close(listener_);listener_=Invalid;}
         host_=std::move(host); port_=port; Drop(); retry_={};
     }
-    void Host(int port) {
-        Configure("",port); hosting_=true;
+    void Host(int port,const std::string& expectedPeer="*") {
+        Configure("",port); hosting_=true;expectedPeer_=expectedPeer;
         listener_=::socket(AF_INET,SOCK_STREAM,0);
         if(listener_==Invalid){status=5;return;}
         int one=1;
@@ -97,9 +97,17 @@ public:
             // Keep one active peer and reject extra connections without
             // replacing a walker in the middle of an exchange.
             for(int i=0;i<4;++i){
-                Socket candidate=accept(listener_,nullptr,nullptr);
+                sockaddr_in remote{};
+#ifdef _WIN32
+                int remoteSize=sizeof(remote);
+#else
+                socklen_t remoteSize=sizeof(remote);
+#endif
+                Socket candidate=accept(listener_,reinterpret_cast<sockaddr*>(&remote),&remoteSize);
                 if(candidate==Invalid)break;
-                if(socket_!=Invalid || !Nonblocking(candidate)){Close(candidate);continue;}
+                in_addr expected{};
+                const bool permitted=expectedPeer_=="*" || (inet_pton(AF_INET,expectedPeer_.c_str(),&expected)==1 && expected.s_addr==remote.sin_addr.s_addr);
+                if(!permitted || socket_!=Invalid || !Nonblocking(candidate)){Close(candidate);continue;}
                 socket_=candidate;int one=1;
                 setsockopt(socket_,IPPROTO_TCP,TCP_NODELAY,reinterpret_cast<const char*>(&one),sizeof(one));
                 status=2;
